@@ -1,97 +1,193 @@
 function Watch-SystemIntegrity {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param (
+        [ValidateRange(1, 60)]
         [int]$RescanIntervalMinutes = 10,
+
         [switch]$AttentionOnly,
+
         [ValidateSet("Passive", "Interactive", "Remedial")]
-        [string]$Category = "Passive"
+        [string]$Category = "Passive",
+
+        [string[]]$CustomPaths,
+
+        [switch]$SkipInitialScan
     )
 
-    Write-Host "[*] Monitoring system file integrity..." -ForegroundColor Cyan
-    Write-GeistLog -Message "Started Watch-SystemIntegrity [$Category]"
+    try {
+        Write-Host "[*] Monitoring system file integrity..." -ForegroundColor Cyan
+        Write-GeistLog -Message "Started Watch-SystemIntegrity [$Category]"
 
-    $global:Scriptgeist_Running = $true
+        $global:Scriptgeist_SystemIntegrityRunning = $true
 
+        $pathsToWatch = if ($CustomPaths) {
+            $CustomPaths
+        } else {
+            Get-SystemIntegrityPaths
+        }
+
+        $accessiblePaths = Test-AccessiblePaths -Paths $pathsToWatch -Category $Category
+
+        if ($accessiblePaths.Count -eq 0) {
+            Write-Warning "No accessible paths found. Try running as admin/root."
+            Show-GeistNotification -Title "Scriptgeist Notice" -Message "System integrity scan limited. Use admin/root."
+            Write-GeistLog -Message "[Warning][$Category] No accessible paths for system integrity scan" -Type "Warning"
+            return
+        }
+
+        $fileHashes = if (-not $SkipInitialScan) {
+            Initialize-FileHashSnapshot -Paths $accessiblePaths -Category $Category
+        } else {
+            @{}
+        }
+
+        Write-GeistLog -Message "[$Category] Initial hash snapshot contains $($fileHashes.Count) files."
+
+        while ($global:Scriptgeist_SystemIntegrityRunning) {
+            Start-Sleep -Seconds ($RescanIntervalMinutes * 60)
+            Write-Host "`n[Scan][$Category] Rechecking integrity at $(Get-Date -Format 'HH:mm:ss')" -ForegroundColor Gray
+
+            $fileHashes = Invoke-IntegrityRescan -Paths $accessiblePaths -FileHashes $fileHashes -Category $Category -AttentionOnly:$AttentionOnly
+        }
+
+        Write-GeistLog -Message "Stopped Watch-SystemIntegrity [$Category]"
+        Write-Host "[x] Watch-SystemIntegrity stopped." -ForegroundColor Yellow
+
+    } catch {
+        $errorMessage = "Critical error in Watch-SystemIntegrity: $($_.Exception.Message)"
+        $stackTrace = $_.ScriptStackTrace
+        Write-GeistLog -Message "$errorMessage`nStack: $stackTrace" -Type "Error"
+        Write-Warning $errorMessage
+    }
+}
+
+function Get-SystemIntegrityPaths {
     if ($IsWindows) {
-        $pathsToWatch = @(
+        return @(
             "C:\Windows\System32",
-            "C:\Windows\System32\drivers"
+            "C:\Windows\System32\drivers",
+            "C:\Windows\SysWOW64"
         )
-    } elseif ($IsLinux -or $IsMacOS) {
-        $pathsToWatch = @(
+    } elseif ($IsLinux) {
+        return @(
             "/bin",
             "/sbin",
             "/usr/bin",
-            "/etc"
+            "/usr/sbin",
+            "/etc",
+            "/lib",
+            "/lib64"
         )
-    } else {
-        Write-Warning "Unsupported OS for integrity monitoring."
-        Write-GeistLog -Message "[Warning][$Category] Unsupported OS in Watch-SystemIntegrity" -Type Warning
-        return
+    } elseif ($IsMacOS) {
+        return @(
+            "/bin",
+            "/sbin",
+            "/usr/bin",
+            "/usr/sbin",
+            "/etc",
+            "/System/Library/CoreServices"
+        )
     }
 
+    return @()
+}
+
+function Test-AccessiblePaths {
+    param (
+        [string[]]$Paths,
+        [string]$Category
+    )
+
     $accessiblePaths = @()
-    foreach ($path in $pathsToWatch) {
-        if (Test-Path $path) {
-            try {
-                Get-ChildItem $path -Recurse -ErrorAction Stop | Out-Null
-                $accessiblePaths += $path
-            } catch {
-                Write-Warning "Skipping protected path: $path"
-                Write-GeistLog -Message "[Warning][$Category] Skipped protected path: $path" -Type Warning
-            }
+
+    foreach ($path in $Paths) {
+        if (-not (Test-Path $path)) { continue }
+
+        try {
+            Get-ChildItem $path -Recurse -ErrorAction Stop | Select-Object -First 1 | Out-Null
+            $accessiblePaths += $path
+        } catch {
+            Write-Warning "Skipping protected path: $path"
+            Write-GeistLog -Message "[Warning][$Category] Skipped protected path: $path" -Type "Warning"
         }
     }
 
-    if ($accessiblePaths.Count -eq 0) {
-        Write-Warning "No accessible paths found. Try running as admin/root."
-        Show-GeistNotification -Title "Scriptgeist Notice" -Message "System integrity scan limited. Use admin/root."
-        Write-GeistLog -Message "[Warning][$Category] No accessible paths for system integrity scan" -Type Warning
-        return
-    }
+    return $accessiblePaths
+}
+
+function Initialize-FileHashSnapshot {
+    param (
+        [string[]]$Paths,
+        [string]$Category
+    )
 
     $fileHashes = @{}
-    foreach ($path in $accessiblePaths) {
+
+    foreach ($path in $Paths) {
         Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
             try {
                 $hash = Get-FileHash -Path $_.FullName -Algorithm SHA256 -ErrorAction Stop
-                $fileHashes[$hash.Path] = $hash.Hash
+                $fileHashes[$hash.Path] = @{
+                    Hash = $hash.Hash
+                    LastWriteTime = $_.LastWriteTimeUtc
+                    Length = $_.Length
+                }
             } catch {
-                Write-GeistLog -Message "[Warning][$Category] Hash error: $_" -Type Warning
+                Write-GeistLog -Message "[Warning][$Category] Hash error for $($_.FullName): $($_.Exception.Message)" -Type "Warning"
             }
         }
     }
 
-    Write-GeistLog -Message "[$Category] Initial hash snapshot contains $($fileHashes.Count) files."
+    return $fileHashes
+}
 
-    while ($global:Scriptgeist_Running) {
-        Start-Sleep -Seconds ($RescanIntervalMinutes * 60)
-        Write-Host "`n[Scan][$Category] Rechecking integrity at $(Get-Date -Format 'HH:mm:ss')" -ForegroundColor Gray
+function Invoke-IntegrityRescan {
+    param (
+        [string[]]$Paths,
+        [hashtable]$FileHashes,
+        [string]$Category,
+        [switch]$AttentionOnly
+    )
 
-        foreach ($path in $accessiblePaths) {
-            Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
-                try {
-                    $hash = Get-FileHash -Path $_.FullName -Algorithm SHA256 -ErrorAction Stop
-                    $pathKey = $hash.Path
+    foreach ($path in $Paths) {
+        Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+                $hash = Get-FileHash -Path $_.FullName -Algorithm SHA256 -ErrorAction Stop
+                $pathKey = $hash.Path
 
-                    if ($fileHashes.ContainsKey($pathKey)) {
-                        if ($fileHashes[$pathKey] -ne $hash.Hash) {
-                            $msg = "🛑 [$Category] Integrity violation: $pathKey changed."
-                            Submit-Alert -Message $msg -Source "Watch-SystemIntegrity" -Category $Category -Attention:$AttentionOnly -ShouldProcess:$($PSCmdlet.ShouldProcess($pathKey, "Flag integrity violation"))
-                        }
-                    } else {
-                        $msg = "🆕 [$Category] New system file detected: $pathKey"
-                        Submit-Alert -Message $msg -Source "Watch-SystemIntegrity" -Category $Category -Attention:$AttentionOnly -ShouldProcess:$($PSCmdlet.ShouldProcess($pathKey, "Flag new system file"))
+                if ($FileHashes.ContainsKey($pathKey)) {
+                    $existing = $FileHashes[$pathKey]
+
+                    if ($existing.Hash -ne $hash.Hash) {
+                        $msg = "[$Category] Integrity violation: $pathKey changed"
+                        Submit-Alert -Message $msg -Source "Watch-SystemIntegrity" -Category $Category -Attention:$AttentionOnly -ShouldProcess
                     }
 
-                    $fileHashes[$pathKey] = $hash.Hash
-                } catch {
-                    Write-GeistLog -Message "[Warning][$Category] Hashing error during rescan: $_" -Type Warning
+                    $FileHashes[$pathKey] = @{
+                        Hash = $hash.Hash
+                        LastWriteTime = $_.LastWriteTimeUtc
+                        Length = $_.Length
+                    }
+                } else {
+                    $msg = "[$Category] New system file detected: $pathKey"
+                    Submit-Alert -Message $msg -Source "Watch-SystemIntegrity" -Category $Category -Attention:$AttentionOnly
+
+                    $FileHashes[$pathKey] = @{
+                        Hash = $hash.Hash
+                        LastWriteTime = $_.LastWriteTimeUtc
+                        Length = $_.Length
+                    }
                 }
+            } catch {
+                Write-GeistLog -Message "[Warning][$Category] Hashing error during rescan: $($_.Exception.Message)" -Type "Warning"
             }
         }
     }
 
-    Write-GeistLog -Message "Stopped Watch-SystemIntegrity [$Category]"
-    Write-Host "[x] Watch-SystemIntegrity stopped." -ForegroundColor Yellow
+    return $FileHashes
+}
+
+function Stop-SystemIntegrity {
+    $global:Scriptgeist_SystemIntegrityRunning = $false
+    Write-Host "[*] System integrity monitoring stopping..." -ForegroundColor Yellow
 }

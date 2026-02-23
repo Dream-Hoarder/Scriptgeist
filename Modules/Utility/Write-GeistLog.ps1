@@ -12,11 +12,14 @@ function Write-GeistLog {
     $logLine = "[$timestamp] [$Type] $Message"
 
     try {
-        # Define a fallback log directory if PSScriptRoot is null or not usable
         $logDir = if ($PSScriptRoot -and (Test-Path $PSScriptRoot)) {
-            $PSScriptRoot -replace '\\Modules(\\.*)?$', '\Logs'
+            $rootPath = $PSScriptRoot -replace '[/\\]Modules([/\\].*)?$', ''
+            Join-Path $rootPath 'Logs'
+        } elseif ($env:SCRIPTGEIST_LOG_PATH) {
+            $env:SCRIPTGEIST_LOG_PATH
         } else {
-            "$HOME/Scriptgeist/Logs"
+            $homePath = if ($IsWindows) { $env:USERPROFILE } else { $env:HOME }
+            Join-Path $homePath '.scriptgeist' 'Logs'
         }
 
         if (-not (Test-Path $logDir)) {
@@ -25,9 +28,15 @@ function Write-GeistLog {
 
         $logFile = Join-Path -Path $logDir -ChildPath "Scriptgeist.log"
 
-        Add-Content -Path $logFile -Value $logLine
+        $logLine | Out-File -FilePath $logFile -Encoding UTF8 -Append
+
+        if ($Type -eq 'Error' -or $Type -eq 'Alert') {
+            Write-Verbose "[GeistLog] $logLine"
+        }
     } catch {
-        Write-Warning "⚠️ Failed to write to Scriptgeist log: $_"
+        $errorMessage = "Failed to write to Scriptgeist log: $($_.Exception.Message)"
+        $stackTrace = $_.ScriptStackTrace
+        Write-Warning "$errorMessage`nStack Trace: $stackTrace"
         Write-Host "[Offline Log] $logLine" -ForegroundColor DarkYellow
     }
 }

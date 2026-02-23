@@ -1,55 +1,93 @@
 function Watch-GuestSessions {
     [CmdletBinding()]
     param (
-        [int]$CheckIntervalSeconds = 30
+        [ValidateRange(5, 300)]
+        [int]$CheckIntervalSeconds = 30,
+
+        [string[]]$GuestPatterns
     )
 
-    Write-Host "[*] Watching for guest or low-privilege sessions..." -ForegroundColor Cyan
-    Write-GeistLog -Message "Started Watch-GuestSessions"
+    try {
+        Write-Host "[*] Watching for guest or low-privilege sessions..." -ForegroundColor Cyan
+        Write-GeistLog -Message "Started Watch-GuestSessions"
 
-    $global:Scriptgeist_Running = $true
-    $previousSessions = @()
+        $global:Scriptgeist_GuestSessionsRunning = $true
+        $previousSessions = @()
 
-    while ($global:Scriptgeist_Running) {
-        try {
-            $currentSessions = @()
+        $guestPattern = if ($GuestPatterns) {
+            $GuestPatterns -join '|'
+        } else {
+            'guest|visitor|test|demo|temp|anonymous'
+        }
 
-            if ($IsWindows) {
-                $queryOutput = (query user 2>$null) -replace "\s{2,}", "," | Where-Object {
-                    $_ -match "^>" -or $_ -match "^\s*\w+"
+        while ($global:Scriptgeist_GuestSessionsRunning) {
+            try {
+                $currentSessions = @(Get-ActiveSessions)
+
+                $newGuests = $currentSessions | Where-Object {
+                    ($_ -match $guestPattern) -and ($_ -notin $previousSessions)
                 }
 
+                foreach ($user in $newGuests) {
+                    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+                    $msg = "Guest session detected: $user at $timestamp"
+                    Write-GeistLog -Message $msg -Type "Alert"
+                    Show-GeistNotification -Title "Scriptgeist Alert" -Message $msg
+                    Invoke-ResponderFor 'Watch-GuestSessions'
+                }
+
+                $previousSessions = $currentSessions
+                Start-Sleep -Seconds $CheckIntervalSeconds
+            } catch {
+                Write-GeistLog -Message "Error in Watch-GuestSessions: $($_.Exception.Message)" -Type "Error"
+            }
+        }
+
+        Write-Host "[x] Watch-GuestSessions stopped." -ForegroundColor Yellow
+        Write-GeistLog -Message "Stopped Watch-GuestSessions"
+
+    } catch {
+        $errorMessage = "Critical error in Watch-GuestSessions: $($_.Exception.Message)"
+        $stackTrace = $_.ScriptStackTrace
+        Write-GeistLog -Message "$errorMessage`nStack: $stackTrace" -Type "Error"
+        Write-Warning $errorMessage
+    }
+}
+
+function Get-ActiveSessions {
+    $sessions = @()
+
+    try {
+        if ($IsWindows) {
+            $queryOutput = query user 2>$null
+            if ($queryOutput) {
                 foreach ($line in $queryOutput) {
-                    $user = ($line -split ",")[0].Trim(">")
-                    if ($user -and $user -notmatch "USERNAME") {
-                        $currentSessions += $user
+                    $cleanedLine = $line -replace "\s{2,}", ","
+                    if ($cleanedLine -match "^>?\s*(\w+)") {
+                        $user = $Matches[1]
+                        if ($user -and $user -ne "USERNAME") {
+                            $sessions += $user
+                        }
                     }
                 }
-            } elseif ($IsLinux -or $IsMacOS) {
-                $currentSessions = who | ForEach-Object {
-                    ($_ -split '\s+')[0]
+            }
+        } elseif ($IsLinux -or $IsMacOS) {
+            $whoOutput = who 2>$null
+            foreach ($line in $whoOutput) {
+                $user = ($line -split '\s+')[0]
+                if ($user) {
+                    $sessions += $user
                 }
             }
-
-            $newGuests = $currentSessions | Where-Object {
-                ($_ -match 'guest|visitor|test') -and ($_ -notin $previousSessions)
-            }
-
-            foreach ($user in $newGuests) {
-                $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-                $msg = "🧍 Guest session detected: $user at $timestamp"
-                Write-GeistLog -Message $msg -Type "Alert"
-                Show-GeistNotification -Title "Scriptgeist Alert" -Message $msg
-                Invoke-ResponderFor 'Watch-GuestSessions'
-            }
-
-            $previousSessions = $currentSessions
-            Start-Sleep -Seconds $CheckIntervalSeconds
-        } catch {
-            Write-GeistLog -Message "Error in Watch-GuestSessions: $_" -Type "Error"
         }
+    } catch {
+        Write-GeistLog -Message "Error getting active sessions: $($_.Exception.Message)" -Type "Warning"
     }
 
-    Write-Host "[x] Watch-GuestSessions stopped." -ForegroundColor Yellow
-    Write-GeistLog -Message "Stopped Watch-GuestSessions"
+    return $sessions | Select-Object -Unique
+}
+
+function Stop-GuestSessions {
+    $global:Scriptgeist_GuestSessionsRunning = $false
+    Write-Host "[*] Guest session monitoring stopping..." -ForegroundColor Yellow
 }

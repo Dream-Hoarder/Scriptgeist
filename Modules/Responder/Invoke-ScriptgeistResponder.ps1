@@ -16,31 +16,31 @@ function Invoke-ScriptgeistResponder {
     switch ($normalizedAction) {
         "kill" {
             if ($Target) {
-                Respond-KillProcess -ProcessName $Target
+                Stop-MaliciousProcess -ProcessName $Target
             } else {
                 Write-GeistLog -Message "Missing -Target for kill action" -Type Warning
             }
         }
         "quarantine" {
             if ($Target) {
-                Respond-QuarantineFile -FilePath $Target
+                Set-Quarantine -FilePath $Target
             } else {
                 Write-GeistLog -Message "Missing -Target for quarantine action" -Type Warning
             }
         }
         "blockip" {
             if ($Target) {
-                Respond-BlockIP -IPAddress $Target
+                Block-ThreatIP -IPAddress $Target
             } else {
                 Write-GeistLog -Message "Missing -Target for blockip action" -Type Warning
             }
         }
         "isolate" {
-            Respond-IsolateHost
+            Invoke-Isolation
         }
         "auto" {
             if ($Target) {
-                Respond-AutoRemediate -ThreatType $Target
+                Start-AutoRemediate -ThreatType $Target
             } else {
                 Write-GeistLog -Message "Missing -Target for auto action" -Type Warning
             }

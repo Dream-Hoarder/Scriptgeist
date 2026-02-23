@@ -13,12 +13,19 @@ function Watch-LogTampering {
     $global:Scriptgeist_LogTamperingRunning = $true
     $isAdmin = $false
 
-    try {
-        $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-        $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    } catch {
-        $isAdmin = $false
-        Write-GeistLog -Message "[Warning][$Category] Could not determine admin rights: $_" -Type "Warning"
+    if ($IsWindows) {
+        try {
+            $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+            $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        } catch {
+            $isAdmin = $false
+            Write-GeistLog -Message "[Warning][$Category] Could not determine admin rights: $_" -Type "Warning"
+        }
+    } elseif ($IsLinux -or $IsMacOS) {
+        $isAdmin = (id -u 2>$null) -eq 0
+        if (-not $isAdmin) {
+            $isAdmin = (groups 2>$null) -match '\bsudo\b|\bwheel\b|\broot\b'
+        }
     }
 
     $logPaths = @()
@@ -33,7 +40,7 @@ function Watch-LogTampering {
             }
         }
     } else {
-        Write-Warning "Running without admin rights. System-level log monitoring will be limited."
+        Write-Warning "Running without admin/root rights. System-level log monitoring will be limited."
         Write-GeistLog -Message "[Warning][$Category] Running without admin rights. Limited log coverage." -Type "Warning"
 
         if ($IsWindows) {
@@ -77,7 +84,7 @@ function Watch-LogTampering {
                 if ($fileSnapshots.ContainsKey($file.FullName)) {
                     $old = $fileSnapshots[$file.FullName]
                     if ($file.Length -lt $old.Size -or $file.LastWriteTimeUtc -lt $old.LastWriteTime) {
-                        $msg = "⚠️ [$Category] Log tampering suspected: $($file.FullName)"
+                        $msg = "[$Category] Log tampering suspected: $($file.FullName)"
                         Write-Warning $msg
                         Write-GeistLog -Message $msg -Type "Alert"
                         Show-GeistNotification -Title "Scriptgeist Log Watcher" -Message "Tampering suspected: $($file.Name)"
@@ -90,7 +97,7 @@ function Watch-LogTampering {
                     }
                     $fileSnapshots[$file.FullName] = @{ Size = $file.Length; LastWriteTime = $file.LastWriteTimeUtc }
                 } else {
-                    $msg = "🆕 [$Category] New log detected: $($file.FullName)"
+                    $msg = "[$Category] New log detected: $($file.FullName)"
                     if (-not $AttentionOnly) {
                         Write-GeistLog -Message $msg -Type "Info"
                     }
@@ -98,9 +105,10 @@ function Watch-LogTampering {
                 }
             }
 
-            foreach ($knownFile in $fileSnapshots.Keys.Clone()) {
+            $keysToCheck = @($fileSnapshots.Keys)
+            foreach ($knownFile in $keysToCheck) {
                 if (-not (Test-Path $knownFile)) {
-                    $msg = "❌ [$Category] Log file deleted: $knownFile"
+                    $msg = "[$Category] Log file deleted: $knownFile"
                     Write-Warning $msg
                     Write-GeistLog -Message $msg -Type "Alert"
                     Show-GeistNotification -Title "Scriptgeist Log Watcher" -Message "Log deleted: $(Split-Path $knownFile -Leaf)"

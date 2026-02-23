@@ -1,21 +1,48 @@
 function Stop-MaliciousProcess {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param (
-        [Parameter(Mandatory)]
+        [Parameter(Mandatory, ParameterSetName = 'ByName')]
         [ValidateNotNullOrEmpty()]
-        [string]$ProcessName
+        [string]$ProcessName,
+
+        [Parameter(Mandatory, ParameterSetName = 'ById')]
+        [ValidateNotNullOrEmpty()]
+        [int]$ProcessId,
+
+        [switch]$Force
     )
 
-    Write-GeistLog -Message "Attempting to kill process: $ProcessName"
-
     try {
-        $proc = Get-Process -Name $ProcessName -ErrorAction Stop
+        Write-GeistLog -Message "Attempting to terminate process: $(if ($ProcessName) { $ProcessName } else { "PID $ProcessId" })"
 
-        if ($PSCmdlet.ShouldProcess("Process: $ProcessName", "Terminate")) {
-            $proc | Stop-Process -Force
-            Write-GeistLog -Message "Terminated process: $ProcessName" -Type "Response"
+        $process = if ($ProcessName) {
+            Get-Process -Name $ProcessName -ErrorAction Stop
+        } else {
+            Get-Process -Id $ProcessId -ErrorAction Stop
         }
+
+        if (-not $process) {
+            Write-GeistLog -Message "Process not found" -Type "Warning"
+            return $false
+        }
+
+        $processInfo = "$($process.ProcessName) (PID: $($process.Id))"
+        $action = "Terminate"
+
+        if ($PSCmdlet.ShouldProcess("Process: $processInfo", $action)) {
+            $process | Stop-Process -Force:$Force -ErrorAction Stop
+            Write-GeistLog -Message "Terminated process: $processInfo" -Type "Response"
+            Write-Host "[+] Terminated process: $processInfo" -ForegroundColor Yellow
+            return $true
+        }
+
+        return $false
+
     } catch {
-        Write-GeistLog -Message "Failed to kill '$ProcessName': $_" -Type Warning
+        $errorMessage = "Failed to terminate process: $($_.Exception.Message)"
+        $stackTrace = $_.ScriptStackTrace
+        Write-GeistLog -Message "$errorMessage`nStack: $stackTrace" -Type "Warning"
+        Write-Warning $errorMessage
+        return $false
     }
 }

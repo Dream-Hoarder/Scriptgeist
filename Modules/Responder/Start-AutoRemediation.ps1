@@ -24,7 +24,7 @@ function Start-AutoRemediate {
             }
 
             if ($PSCmdlet.ShouldProcess("Process '$Target'", "Terminate process")) {
-                Respond-KillProcess -ProcessName $Target
+                Stop-MaliciousProcess -ProcessName $Target
             }
         }
 
@@ -40,7 +40,7 @@ function Start-AutoRemediate {
             }
 
             if ($PSCmdlet.ShouldProcess("File '$Target'", "Quarantine file")) {
-                Respond-QuarantineFile -FilePath $Target
+                Set-Quarantine -FilePath $Target
             }
         }
 
@@ -56,7 +56,7 @@ function Start-AutoRemediate {
             }
 
             if ($PSCmdlet.ShouldProcess("IP '$Target'", "Block IP address")) {
-                Respond-BlockIP -IPAddress $Target
+                Block-ThreatIP -IPAddress $Target
             }
         }
 
@@ -67,7 +67,7 @@ function Start-AutoRemediate {
             }
 
             if ($PSCmdlet.ShouldProcess("System", "Initiate full host network isolation")) {
-                Respond-IsolateHost
+                Invoke-Isolation
             }
         }
 

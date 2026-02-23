@@ -8,12 +8,9 @@
     PowerShellVersion = '7.0'
     Copyright         = '(c) 2025 Willie Bonner Jr. All rights reserved.'
 
-    # Exported Functions
     FunctionsToExport = @(
-        # Core
         'Start-Scriptgeist',
 
-        # Watchers
         'Watch-ProcessAnomalies',
         'Watch-NetworkAnomalies',
         'Watch-LogTampering',
@@ -27,32 +24,48 @@
         'Watch-ExternalMounts',
         'Watch-RemoteAccessChanges',
         'Watch-SystemLogs',
-        'Get-SystemLogs',
+        'Watch-LogReplicator',
 
-        # Responder Actions
+        'Get-SystemLogs',
+        'Get-GeistAlertSummary',
+
         'Stop-MaliciousProcess',
+        'Stop-ProcessAnomalies',
+        'Stop-GuestSessions',
+        'Stop-ExternalMounts',
+        'Stop-LogReplicator',
+        'Stop-UserAccountChanges',
+        'Stop-SystemIntegrity',
+        'Stop-NetworkAnomalies',
+
         'Set-Quarantine',
         'Block-ThreatIP',
         'Invoke-Isolation',
-        'Start-AutoRemediate'
+        'Undo-Isolation',
+        'Start-AutoRemediate',
+        'Invoke-ScriptgeistResponder',
+
+        'Write-GeistLog',
+        'Show-GeistNotification',
+        'Submit-Alert',
+        'Export-GeistReport',
+        'Invoke-ReportScheduler',
+        'Stop-ReportScheduler'
     )
 
-    # Optional Exports
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()
 
-    # Module Metadata
     PrivateData = @{
         PSData = @{
             Tags         = @('security', 'defense', 'monitoring', 'cybersecurity', 'powershell', 'forensics', 'incident-response')
             ProjectUri   = 'https://github.com/williebonnerjr/Scriptgeist'
             LicenseUri   = 'https://opensource.org/licenses/MIT'
-            ReleaseNotes = 'v2.0.0 - Added responder module, credential artifact detection, GUI hooks, and CLI enhancements.'
+            ReleaseNotes = 'v2.0.0 - Production release with full module coverage, Linux support, and comprehensive testing.'
         }
     }
 
-    # Compatibility
     CompatiblePSEditions = @('Core', 'Desktop')
     NestedModules        = @()
     RequiredAssemblies   = @()
